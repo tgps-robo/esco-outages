@@ -7,7 +7,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, MIN_LEFTOVER
+from .const import DOMAIN, MIN_COVERAGE, MIN_COVERAGE_SHARE, MIN_LEFTOVER
 from .schedule import plan_status, unplanned_segments
 
 PARALLEL_UPDATES = 0
@@ -90,8 +90,14 @@ class OutageCalendar(CoordinatorEntity, CalendarEntity):
         planned = coordinator.plan_events()
 
         events = []
+        confirmed = []
         for start, end, minutes in planned:
-            status = plan_status(start, end, now, actual, tracker.tracked(start, end)) if tracker else "planned"
+            status = (
+                plan_status(start, end, now, actual, tracker.tracked(start, end), MIN_COVERAGE, MIN_COVERAGE_SHARE)
+                if tracker else "planned"
+            )
+            if status in ("active", "done"):
+                confirmed.append((start, end))
             events.append(CalendarEvent(
                 start=start,
                 end=end,
@@ -101,6 +107,8 @@ class OutageCalendar(CoordinatorEntity, CalendarEntity):
         if tracker is None:
             return events
 
+        # Only windows that really happened swallow real outages; a short drop inside a window
+        # that did not happen stays visible as an unplanned outage of its own.
         # An outage that is still going on ends at the next full minute, so its event
         # grows with time and the calendar stays "on" while the power is off.
         open_end = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
@@ -110,7 +118,7 @@ class OutageCalendar(CoordinatorEntity, CalendarEntity):
         floor = (datetime.combine(day, time.min, ZoneInfo("Europe/Kyiv")) if day is not None
                  else dt_util.start_of_local_day())
         for start, end, ongoing in unplanned_segments(
-            real, [(start, end) for start, end, _ in planned], floor, timedelta(seconds=MIN_LEFTOVER)
+            real, confirmed, floor, timedelta(seconds=MIN_LEFTOVER)
         ):
             minutes = int(((now if ongoing else end) - start).total_seconds() // 60)
             events.append(CalendarEvent(

@@ -267,19 +267,36 @@ def merge_plan(previous, current, now, day_start=None):
     return sorted(merged.items())
 
 
-def plan_status(start, end, now, actual, tracked):
-    """Compare a planned outage with recorded real outages."""
+def covered_seconds(start, end, now, actual):
+    """Seconds of [start, end) up to now during which a real outage was recorded."""
+    stop = min(end, now)
+    total = 0.0
+    for a, b in actual:
+        low, high = max(a, start), min(now if b is None else b, stop)
+        if high > low:
+            total += (high - low).total_seconds()
+    return total
+
+
+def plan_status(start, end, now, actual, tracked, minimum=1200, share=0.5):
+    """Compare a planned outage with recorded real outages.
+
+    A planned window counts as having happened only when real outages cover enough of it:
+    ``minimum`` seconds, or ``share`` of the window if that is shorter. A short drop of the
+    monitored device (Wi-Fi, a busy or restarting Home Assistant) is not the outage itself.
+    An outage that is going on right now is always shown as active; if it turns out to be
+    a short one, the window falls back to present/planned once the device is back.
+    """
     if now < start:
         return "planned"
-    overlapped = any(a < end and (b is None or b > start) for a, b in actual)
-    if start <= now < end:
-        if any(a <= now and (b is None or b > now) for a, b in actual):
-            return "active"
-        if overlapped:
-            return "done"
-        return "present" if tracked else "planned"
-    if overlapped:
+    in_progress = now < end
+    if in_progress and any(a <= now and (b is None or b > now) for a, b in actual):
+        return "active"
+    needed = min(minimum, share * (end - start).total_seconds())
+    if covered_seconds(start, end, now, actual) >= needed:
         return "done"
+    if in_progress:
+        return "present" if tracked else "planned"
     return "missed" if tracked else "planned"
 
 
