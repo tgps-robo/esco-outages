@@ -3,7 +3,7 @@
   "name": "ESCO Outages",
   "codeowners": [],
   "config_flow": true,
-  "documentation": "https://esco.kr.ua/",
+  "documentation": "https://github.com/tgps-robo/esco-outages/blob/main/README.md",
   "integration_type": "service",
   "iot_class": "cloud_polling",
   "requirements": [],
