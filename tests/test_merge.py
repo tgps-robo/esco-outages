@@ -10,7 +10,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry, async_
 from custom_components.esco_outages.schedule import merge_plan, next_transition, power_state, decode
 
 DOMAIN = "esco_outages"
-URL = "https://esco.kr.ua/outages.php?line=4.1"
+URL = "https://www.esco.kr.ua/outages.php?line=4.1"
 FLAG = "switch.power_outage"
 KYIV = ZoneInfo("Europe/Kyiv")
 

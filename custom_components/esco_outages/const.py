@@ -1,6 +1,6 @@
 """ESCO outage schedule settings."""
 DOMAIN = "esco_outages"
-URL = "https://esco.kr.ua/outages.php"
+URL = "https://www.esco.kr.ua/outages.php"
 LINES = ("1.1", "1.2", "2.1", "2.2", "3.1", "3.2", "4.1", "4.2", "5.1", "5.2", "6.1", "6.2")
 INTERVALS = (5, 10, 15, 30, 60)
 

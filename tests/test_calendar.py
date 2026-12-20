@@ -5,7 +5,7 @@ from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 DOMAIN = "esco_outages"
-URL = "https://esco.kr.ua/outages.php?line=4.1"
+URL = "https://www.esco.kr.ua/outages.php?line=4.1"
 
 FULL = {
     "line": "4.1", "date": "10.11.2026", "dt": "10.11.2026 06:00:00",

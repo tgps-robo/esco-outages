@@ -2,7 +2,7 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_time_changed
 
 DOMAIN = "esco_outages"
-URL = "https://esco.kr.ua/outages.php?line=4.1"
+URL = "https://www.esco.kr.ua/outages.php?line=4.1"
 POWER = "switch.shelly_relay"
 DAY = ("2026-11-10T00:00:00+02:00", "2026-11-11T00:00:00+02:00")
 
