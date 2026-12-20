@@ -106,4 +106,4 @@
 
 Додайте `https://github.com/tgps-robo/esco-outages` як користувацький репозиторій типу Integration. Установіть інтеграцію, перезапустіть Home Assistant і додайте ESCO Outages у Налаштування → Пристрої та служби. Налаштуйте потрібну чергу та інтервал опитування.
 
-Для ручного встановлення завантажте `esco_outages_1.7.3.zip` зі сторінки Releases і розпакуйте в каталог конфігурації Home Assistant.
+Для ручного встановлення завантажте `Source code (zip)` зі сторінки Releases, розпакуйте архів та скопіюйте папку `custom_components/esco_outages` у `custom_components` каталогу конфігурації Home Assistant.
