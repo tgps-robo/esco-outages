@@ -1,9 +1,15 @@
 """Coordinate ESCO API polling, the day's plan and exact schedule-boundary updates."""
 import asyncio
 import logging
+import socket
 from datetime import date, datetime, time, timedelta, timezone
 
-from aiohttp import ClientError
+from aiohttp import (
+    ClientConnectionError,
+    ClientError,
+    ClientPayloadError,
+    ClientResponseError,
+)
 from homeassistant.core import callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_track_point_in_time
@@ -12,7 +18,14 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, MODE_UNAVAILABLE, POWER_MODES, URL
-from .schedule import TZ, decode, merge_plan, next_transition, outage_intervals
+from .schedule import (
+    TZ,
+    cached_schedule,
+    decode,
+    merge_plan,
+    next_transition,
+    outage_intervals,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -21,19 +34,37 @@ def plan_store_for(hass, entry_id):
     return Store(hass, 1, f"{DOMAIN}.{entry_id}.plan")
 
 
+def schedule_store_for(hass, entry_id):
+    return Store(hass, 1, f"{DOMAIN}.{entry_id}.schedule")
+
+
+class ScheduleUnavailable(UpdateFailed):
+    """The service could not be reached or is temporarily unavailable."""
+
+
 async def fetch(hass, line):
-    """Fetch and decode one ESCO schedule."""
+    """Validate one live response and retain its JSON for offline use."""
+    session = async_get_clientsession(hass, family=socket.AF_INET)
     try:
         async with asyncio.timeout(15):
-            async with async_get_clientsession(hass).get(URL, params={"line": line}) as response:
+            async with session.get(URL, params={"line": line}) as response:
                 if response.status == 404:
                     # Only a structured schedule miss is a successful API response.
                     body = await response.json()
                     if isinstance(body, dict) and body.get("line") == line and body.get("error"):
-                        return decode({"line": line, "date": None}, line)
+                        return decode({"line": line, "date": None}, line), None
                 response.raise_for_status()
-                return decode(await response.json(), line)
-    except (ClientError, TimeoutError, ValueError, KeyError, TypeError) as err:
+                payload = await response.json()
+                if not isinstance(payload, dict) or "date" not in payload:
+                    raise ValueError("Missing ESCO schedule date")
+                return decode(payload, line), payload
+    except (ClientConnectionError, ClientPayloadError, TimeoutError) as err:
+        raise ScheduleUnavailable(f"ESCO schedule request failed: {err or type(err).__name__}") from err
+    except ClientResponseError as err:
+        if err.status in (408, 429) or 500 <= err.status < 600:
+            raise ScheduleUnavailable(f"ESCO returned HTTP {err.status}") from err
+        raise UpdateFailed(f"ESCO schedule request failed: {err}") from err
+    except (ClientError, ValueError, KeyError, TypeError, OverflowError) as err:
         raise UpdateFailed(f"ESCO schedule request failed: {err}") from err
 
 
@@ -53,6 +84,9 @@ class ScheduleCoordinator(DataUpdateCoordinator):
         self.plan_date = None
         self.plan = []  # [(start, end)]
         self._plan_store = plan_store_for(hass, entry.entry_id)
+        self._schedule_store = schedule_store_for(hass, entry.entry_id)
+        self._snapshot = None
+        self._using_cache = False
         super().__init__(
             hass,
             _LOGGER,
@@ -65,8 +99,19 @@ class ScheduleCoordinator(DataUpdateCoordinator):
     # ---- the day's plan -------------------------------------------------------------
 
     async def async_load_plan(self):
+        snapshot = await self._schedule_store.async_load()
+        if snapshot:
+            try:
+                data = decode(snapshot["payload"], self.line)
+                polled_at = datetime.fromisoformat(snapshot["last_poll"])
+                if data["schedule_available"] and polled_at.tzinfo is not None:
+                    self._snapshot = data | {"last_poll": polled_at.isoformat()}
+            except (KeyError, TypeError, ValueError, OverflowError):
+                _LOGGER.debug("Ignoring invalid or mismatched ESCO schedule for %s", self.line)
         stored = await self._plan_store.async_load() or {}
         try:
+            if not isinstance(stored, dict) or stored.get("line", self.line) != self.line:
+                return
             self.plan_date = date.fromisoformat(stored["date"])
             self.plan = [(dt_util.parse_datetime(start), dt_util.parse_datetime(end))
                          for start, end in stored["plan"]]
@@ -89,6 +134,7 @@ class ScheduleCoordinator(DataUpdateCoordinator):
         if day != self.plan_date or plan != self.plan:
             self.plan_date, self.plan = day, plan
             self.hass.async_create_task(self._plan_store.async_save({
+                "line": self.line,
                 "date": day.isoformat(),
                 "plan": [[start.isoformat(), end.isoformat()] for start, end in plan],
             }))
@@ -111,10 +157,14 @@ class ScheduleCoordinator(DataUpdateCoordinator):
     @callback
     def _handle_transition(self, _now):
         self._transition_unsub = None
-        today = dt_util.now().astimezone(TZ).date()
-        if self.data and self.data.get("date") != today:
+        now = dt_util.now()
+        if self.data and self.data.get("date") != now.astimezone(TZ).date():
             self.hass.async_create_task(self.async_request_refresh())
             return
+        if self._using_cache:
+            updated = cached_schedule(self._snapshot, now)
+            if updated is not None:
+                self.data.update(updated)
         self.async_update_listeners()
         self._schedule_transition(self.data)
 
@@ -123,10 +173,36 @@ class ScheduleCoordinator(DataUpdateCoordinator):
         self._cancel_transition()
 
     async def _async_update_data(self):
-        data = await fetch(self.hass, self.line)
-        polled_at = dt_util.utcnow()
-        data["last_poll"] = polled_at.isoformat()
+        try:
+            data, payload = await fetch(self.hass, self.line)
+        except ScheduleUnavailable as err:
+            polled_at = dt_util.utcnow()
+            data = cached_schedule(self._snapshot, polled_at)
+            if data is None:
+                raise
+            if not self._using_cache:
+                _LOGGER.warning(
+                    "ESCO %s unavailable, using schedule from %s (%s)",
+                    self.line, data["last_poll"], err,
+                )
+            self._using_cache = True
+        else:
+            polled_at = dt_util.utcnow()
+            if self._using_cache:
+                _LOGGER.info("ESCO %s is reachable again", self.line)
+            self._using_cache = False
+            data["last_poll"] = polled_at.isoformat()
+            if data["schedule_available"]:
+                self._snapshot = data.copy()
+                await self._schedule_store.async_save(
+                    {"payload": payload, "last_poll": data["last_poll"]}
+                )
+            else:
+                # An explicit schedule withdrawal must survive a restart.
+                self._snapshot = None
+                await self._schedule_store.async_remove()
+            self._merge_plan(data, polled_at)
+        data["schedule_cached"] = self._using_cache
         data["next_update"] = (polled_at + self.update_interval).isoformat()
-        self._merge_plan(data, polled_at)
         self._schedule_transition(data)
         return data

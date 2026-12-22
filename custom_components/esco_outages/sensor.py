@@ -66,6 +66,8 @@ class ScheduleSensor(CoordinatorEntity, SensorEntity):
         # `esco_field` and `line` let a card find the sensors of one queue even when the
         # entity IDs have been renamed.
         identity = {"esco_field": self.key, "line": self.coordinator.line}
+        if self.key in ("line", "next_outage_time"):
+            identity["schedule_cached"] = data["schedule_cached"]
         if self.key == "current_outage_time":
             return {**identity, "duration_minutes": data.get("current_outage_minutes")}
         if self.key != "next_outage_time":

@@ -170,6 +170,33 @@ def outage_intervals(data):
     )
 
 
+def cached_schedule(snapshot, now):
+    """Recalculate clock-dependent fields without changing the saved API data."""
+    if not snapshot or not snapshot.get("schedule_available"):
+        return None
+    today = now.astimezone(TZ).date()
+    day = snapshot["date"]
+    if day not in (today, today - timedelta(days=1)):
+        return None
+    intervals = outage_intervals(snapshot)
+    current = next(
+        (item for item in intervals if item[0].date() == day and item[0] <= now < item[1]),
+        None,
+    )
+    # Yesterday can only describe a known outage that is still in progress.
+    if day != today and current is None:
+        return None
+    upcoming = next(
+        (item for item in intervals if item[0].date() == day and item[0] > now),
+        None,
+    )
+    data = snapshot.copy()
+    for name, item in (("current", current), ("next", upcoming)):
+        data[f"{name}_outage_time"] = item[0] if item else None
+        data[f"{name}_outage_minutes"] = item[2] if item else None
+    return data
+
+
 def _merged_intervals(data):
     """Merge overlapping or directly adjacent intervals for state calculations."""
     merged = []

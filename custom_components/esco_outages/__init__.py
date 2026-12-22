@@ -3,7 +3,7 @@ from homeassistant.const import Platform
 from homeassistant.helpers import entity_registry as er
 
 from .const import DOMAIN
-from .coordinator import ScheduleCoordinator, plan_store_for
+from .coordinator import ScheduleCoordinator, plan_store_for, schedule_store_for
 from .tracker import PowerTracker, store_for
 
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.CALENDAR]
@@ -48,3 +48,4 @@ async def async_unload_entry(hass, entry):
 async def async_remove_entry(hass, entry):
     await store_for(hass, entry.entry_id).async_remove()
     await plan_store_for(hass, entry.entry_id).async_remove()
+    await schedule_store_for(hass, entry.entry_id).async_remove()
